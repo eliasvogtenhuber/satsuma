@@ -52,15 +52,26 @@ public partial class App : Application
         _instanceMutex = new Mutex(initiallyOwned: true, InstanceMutexName, out var isFirstInstance);
         if (!isFirstInstance)
         {
-            // A second copy would install a second set of hooks and show two wheels.
-            MessageBox.Show("Satsuma is already running. Look for it in the tray.",
-                "Satsuma", MessageBoxButton.OK, MessageBoxImage.Information);
+            // A second copy would install a second set of hooks and show two wheels, so
+            // it still stops here -- but quietly. It used to raise a message box, which
+            // makes starting Satsuma unconditionally a thing that cannot be done: a
+            // watchdog that launches it every few minutes to make sure it is there would
+            // have put a dialog on screen every few minutes for as long as it was. The
+            // tray icon is the answer to "is it running", and it is already on screen.
+            Log.Enable(e.Args);
+            Log.Keep("second instance, leaving the first one alone");
             Shutdown();
             return;
         }
 
         Log.Enable(e.Args);
-        Log.Write("starting");
+
+        // Written whether or not tracing was asked for, because the question that took a
+        // fortnight to answer was "did it start at all", and nothing on the machine could
+        // say. A start, a clean exit and a crash now look different from each other after
+        // the fact, which is the whole point.
+        Log.Keep($"started {GetType().Assembly.GetName().Version} " +
+                 $"from {Environment.ProcessPath}");
 
         DispatcherUnhandledException += OnUnhandledException;
 
@@ -1458,6 +1469,11 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        // The other half of the question. A missing Satsuma that got this far shut
+        // itself down; one that did not was killed or died, and the difference is the
+        // first thing worth knowing.
+        Log.Keep($"exiting cleanly (code {e.ApplicationExitCode})");
+
         _watcher?.Dispose();
         _tray?.Dispose();
 

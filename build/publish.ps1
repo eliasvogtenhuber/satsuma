@@ -159,8 +159,42 @@ if (Test-Path $notices) { Copy-Item $notices $stage -Force }
 # An LGPL build, used as a separate process and shipped unmodified. That keeps it clear of
 # Satsuma's own MIT licence: nothing here links against it. The GPL builds carry encoders
 # Satsuma never calls, and a licence that would reach the rest of the folder.
-$ffmpegAsset = 'ffmpeg-n9.0-latest-win64-lgpl-shared-9.0.zip'
-$ffmpegUrl = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$ffmpegAsset"
+# Asked for rather than hardcoded. These assets live on a rolling "latest" release and
+# are renamed whenever ffmpeg's version moves, so a name written down here works until it
+# silently does not: n9.0 became n9.1 and the release build stopped dead on a 404, two
+# days after the same script had worked locally. The numbered lines are picked over
+# master-latest, which is a development build, and the highest one wins.
+function Resolve-FfmpegAsset {
+    $api = 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest'
+    $headers = @{ 'User-Agent' = 'satsuma-build'; 'Accept' = 'application/vnd.github+json' }
+
+    # CI has a token; using it avoids the anonymous rate limit.
+    if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $env:GITHUB_TOKEN" }
+
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $release = Invoke-RestMethod -Uri $api -Headers $headers -UseBasicParsing
+
+    $pattern = '^ffmpeg-n(?<major>\d+)\.(?<minor>\d+)-latest-win64-lgpl-shared-\d+\.\d+\.zip$'
+
+    $best = $release.assets |
+        Where-Object { $_.name -match $pattern } |
+        Sort-Object -Property @{
+            Expression = {
+                $null = $_.name -match $pattern
+                [version]("{0}.{1}" -f $Matches.major, $Matches.minor)
+            }
+        } -Descending |
+        Select-Object -First 1
+
+    if (-not $best) {
+        throw "No win64-lgpl-shared ffmpeg asset on BtbN/FFmpeg-Builds 'latest'."
+    }
+
+    return [pscustomobject]@{ Name = $best.name; Url = $best.browser_download_url }
+}
+
+$ffmpegAsset = $null
+$ffmpegUrl = $null
 
 # Only what the two executables actually load. The full archive is 181MB; most of it is
 # ffplay, the HTML manual and the import libraries for people compiling against it.
@@ -171,6 +205,10 @@ $ffmpegWanted = @(
 )
 
 if (-not $SkipFfmpeg) {
+    $resolved = Resolve-FfmpegAsset
+    $ffmpegAsset = $resolved.Name
+    $ffmpegUrl = $resolved.Url
+
     $cache = Join-Path $Output '.cache'
     New-Item -ItemType Directory -Force $cache | Out-Null
 
